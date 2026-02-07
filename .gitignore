@@ -1,0 +1,8 @@
+# outputs / raw exports (keep out of git by default)
+outputs*
+data/raw/
+__pycache__/
+*.pyc
+.venv/
+.env
+.DS_Store

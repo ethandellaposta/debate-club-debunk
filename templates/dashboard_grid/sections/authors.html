@@ -1,0 +1,58 @@
+<section class="panel" id="tab-authors">
+  <div class="authorsGrid">
+    <div class="controls">
+      <div class="controlsLeft">
+        <div class="seg" id="authorsViewSeg">
+          <button class="active" data-view="core">
+            Core
+          </button>
+          <button data-view="all">All</button>
+        </div>
+        <div class="field">
+          <span>Sort</span>
+          <select id="authorsSort">
+            <option value="factual">Factual score</option>
+            <option value="messages">Messages</option>
+            <option value="reactions">Reactions</option>
+            <option value="salience">Politics salience</option>
+            <option value="outneg">Outgroup neg</option>
+          </select>
+        </div>
+        <div class="field">
+          <span>Rows</span>
+          <select id="authorsPageLen">
+            <option>10</option>
+            <option selected>15</option>
+            <option>25</option>
+            <option>50</option>
+          </select>
+        </div>
+        <div class="field" title="Show only authors with >= N calibrated links">
+          <span>Min calibrated</span>
+          <select id="authorsMinCal">
+            <option value="0" selected>
+              0
+            </option>
+            <option value="5">5</option>
+            <option value="10">10</option>
+            <option value="30">30</option>
+            <option value="100">100</option>
+          </select>
+        </div>
+      </div>
+      <div class="field grow">
+        <span>Search</span>
+        <input id="authorsSearch" placeholder="author / domain / keyword…" />
+      </div>
+    </div>
+
+    <div class="tableWrap">
+      <table id="authorsTable" class="display"></table>
+    </div>
+  </div>
+  <div class="note">
+    <b>Factual correctness score (proxy):</b> combines average factual score of calibrated domains, adjusted
+    for calibration coverage and penalized for low-factual share rate. Confidence depends on estimated
+    calibrated links.
+  </div>
+</section>
