@@ -1,0 +1,83 @@
+;<section class="panel" id="tab-chart">
+  <div class="panelBody">
+    <div class="stack">
+      <div class="chartCard">
+        <div class="chartTitle">Compile / Train</div>
+        <div class="divider"></div>
+        <div class="trainControls">
+          <button id="trainRun" class="btn primary">
+            Run
+          </button>
+          <label class="chk">
+            <input type="checkbox" id="trainFetchWeb" /> Fetch web
+          </label>
+          <label class="chk">
+            <input type="checkbox" id="trainPublish" checked /> Publish to outputs
+          </label>
+          <div class="field grow">
+            <span>Seed labels</span>
+            <input id="trainSeedLabels" placeholder="(optional) path/to/seed_labels.csv" />
+          </div>
+        </div>
+        <div class="hint" id="trainStatus">
+          Server: —
+        </div>
+        <pre class="codeBlock trainLog" id="trainLog"></pre>
+      </div>
+
+      <div class="controls">
+        <div class="controlsLeft">
+          <div class="field">
+            <span>Dataset</span>
+            <select id="vizDataset"></select>
+          </div>
+          <div class="field">
+            <span>Chart</span>
+            <select id="vizType">
+              <option value="scatter" selected>
+                Scatter
+              </option>
+              <option value="line">Line</option>
+              <option value="bar">Bar</option>
+            </select>
+          </div>
+          <div class="field">
+            <span>X</span>
+            <select id="vizX"></select>
+          </div>
+          <div class="field">
+            <span>Y</span>
+            <select id="vizY"></select>
+          </div>
+        </div>
+        <div class="field grow">
+          <span>Filter</span>
+          <input id="vizFilter" placeholder="author / domain / label…" />
+        </div>
+      </div>
+
+      <div class="chartCard vizCard">
+        <div class="chartTitle" id="vizTitle"></div>
+        <div class="divider"></div>
+        <canvas id="vizChart"></canvas>
+        <div class="hint" id="vizHint"></div>
+      </div>
+
+      <div class="tableWrap">
+        <div class="tableHeader">
+          <span>Columns</span>
+          <div class="colControls">
+            <button id="colsToggleAll" class="btn small">
+              Toggle All
+            </button>
+            <button id="colsReset" class="btn small">
+              Reset
+            </button>
+          </div>
+        </div>
+        <div id="colPicker" class="colPicker"></div>
+        <table id="vizTable" class="display"></table>
+      </div>
+    </div>
+  </div>
+</section>

@@ -379,6 +379,22 @@ def _factual_label_from_score(score: float | int | None) -> str | None:
         return "mixed"
     return "high"
 
+def _weighted_mean(values: pd.Series, weights: pd.Series | None) -> float | None:
+    v = pd.to_numeric(values, errors="coerce")
+    if weights is None:
+        m = v.dropna()
+        return float(m.mean()) if not m.empty else None
+    w = pd.to_numeric(weights, errors="coerce")
+    mask = v.notna() & w.notna() & (w > 0)
+    if mask.sum() == 0:
+        return None
+    vv = v.loc[mask].astype(float).to_numpy()
+    ww = w.loc[mask].astype(float).to_numpy()
+    try:
+        return float(np.average(vv, weights=ww))
+    except Exception:
+        return float(v.loc[mask].mean())
+
 def infer_domain_calibration_from_web(dom_cal: pd.DataFrame, domain_texts: pd.DataFrame, min_similarity: float = 0.20, top_k: int = 5) -> pd.DataFrame:
     if dom_cal.empty:
         return dom_cal
@@ -387,6 +403,29 @@ def infer_domain_calibration_from_web(dom_cal: pd.DataFrame, domain_texts: pd.Da
         out["is_mbfc_calibrated"] = out.get("is_calibrated", False)
         out["calibration_method"] = pd.Series([None] * len(out), index=out.index, dtype="object")
         out.loc[out["is_mbfc_calibrated"].fillna(False).astype(bool), "calibration_method"] = "mbfc"
+        out["inference_confidence"] = np.nan
+        out["inferred_from_domain"] = pd.Series([None] * len(out), index=out.index, dtype="object")
+
+        bias_base = _weighted_mean(out.get("bias_score"), out.get("shares"))
+        fact_base = _weighted_mean(out.get("factual_score"), out.get("shares"))
+        if bias_base is None or (isinstance(bias_base, float) and np.isnan(bias_base)):
+            bias_base = 0.0
+        if fact_base is None or (isinstance(fact_base, float) and np.isnan(fact_base)):
+            fact_base = 0.5
+
+        bias = pd.to_numeric(out.get("bias_score"), errors="coerce")
+        fact = pd.to_numeric(out.get("factual_score"), errors="coerce")
+        missing = bias.isna() | fact.isna()
+        if missing.any():
+            out.loc[missing, "bias_score"] = bias.where(~missing, float(bias_base))
+            out.loc[missing, "factual_score"] = fact.where(~missing, float(fact_base))
+            out.loc[missing, "bias_label"] = [(_bias_label_from_score(x) or "") for x in out.loc[missing, "bias_score"].astype(float).tolist()]
+            out.loc[missing, "factual_label"] = [(_factual_label_from_score(x) or "") for x in out.loc[missing, "factual_score"].astype(float).tolist()]
+            out.loc[missing, "credibility_label"] = out.loc[missing, "factual_label"]
+            out.loc[missing & out["calibration_method"].isna(), "calibration_method"] = "imputed"
+            out.loc[missing & out["inference_confidence"].isna(), "inference_confidence"] = 0.0
+
+        out["is_calibrated"] = pd.to_numeric(out.get("bias_score"), errors="coerce").notna() & pd.to_numeric(out.get("factual_score"), errors="coerce").notna()
         return out
 
     out = dom_cal.merge(domain_texts, on="domain", how="left")
@@ -459,6 +498,34 @@ def infer_domain_calibration_from_web(dom_cal: pd.DataFrame, domain_texts: pd.Da
         out.loc[target_rows, "inferred_from_domain"] = inferred_from[keep]
 
     out = out.drop(columns=["domain_text"], errors="ignore")
+
+    # Impute remaining unscored domains so that every encountered domain has a score.
+    bias_base = _weighted_mean(
+        out.loc[out.get("calibration_method").isin(["mbfc", "inferred"]) if "calibration_method" in out.columns else out.get("is_mbfc_calibrated", False), "bias_score"],
+        out.loc[out.get("calibration_method").isin(["mbfc", "inferred"]) if "calibration_method" in out.columns else out.get("is_mbfc_calibrated", False), "shares"] if "shares" in out.columns else None,
+    )
+    fact_base = _weighted_mean(
+        out.loc[out.get("calibration_method").isin(["mbfc", "inferred"]) if "calibration_method" in out.columns else out.get("is_mbfc_calibrated", False), "factual_score"],
+        out.loc[out.get("calibration_method").isin(["mbfc", "inferred"]) if "calibration_method" in out.columns else out.get("is_mbfc_calibrated", False), "shares"] if "shares" in out.columns else None,
+    )
+    if bias_base is None or (isinstance(bias_base, float) and np.isnan(bias_base)):
+        bias_base = 0.0
+    if fact_base is None or (isinstance(fact_base, float) and np.isnan(fact_base)):
+        fact_base = 0.5
+
+    bias = pd.to_numeric(out.get("bias_score"), errors="coerce")
+    fact = pd.to_numeric(out.get("factual_score"), errors="coerce")
+    missing = bias.isna() | fact.isna()
+    if missing.any():
+        out.loc[missing, "bias_score"] = bias.where(~missing, float(bias_base))
+        out.loc[missing, "factual_score"] = fact.where(~missing, float(fact_base))
+        out.loc[missing, "bias_label"] = [(_bias_label_from_score(x) or "") for x in out.loc[missing, "bias_score"].astype(float).tolist()]
+        out.loc[missing, "factual_label"] = [(_factual_label_from_score(x) or "") for x in out.loc[missing, "factual_score"].astype(float).tolist()]
+        out.loc[missing, "credibility_label"] = out.loc[missing, "factual_label"]
+        out.loc[missing & out["calibration_method"].isna(), "calibration_method"] = "imputed"
+        out.loc[missing & out["inference_confidence"].isna(), "inference_confidence"] = 0.0
+
+    out["is_calibrated"] = pd.to_numeric(out.get("bias_score"), errors="coerce").notna() & pd.to_numeric(out.get("factual_score"), errors="coerce").notna()
     return out
 
 def build_link_table(messages: pd.DataFrame, embeds: pd.DataFrame, platform_domains: set[str]) -> pd.DataFrame:
@@ -495,22 +562,37 @@ def domain_calibration(link_df: pd.DataFrame, mbfc: pd.DataFrame) -> pd.DataFram
 def author_source_calibration(link_df: pd.DataFrame, dom_cal: pd.DataFrame) -> pd.DataFrame:
     if link_df.empty:
         return pd.DataFrame(columns=["author","link_shares","unique_domains","calibrated_share_rate","mean_bias_score","mean_factual_score","low_factual_rate","mixed_factual_rate","high_factual_rate","domain_entropy"])
-    tmp = link_df.merge(dom_cal[["domain","bias_score","factual_score","factual_label","is_calibrated"]], on="domain", how="left")
+    use_cols = ["domain", "bias_score", "factual_score", "factual_label", "is_calibrated"]
+    if "calibration_method" in dom_cal.columns:
+        use_cols.append("calibration_method")
+    tmp = link_df.merge(dom_cal[use_cols], on="domain", how="left")
+    tmp["is_calibrated"] = tmp.get("is_calibrated", False).fillna(False).astype(bool)
+    if "calibration_method" not in tmp.columns:
+        tmp["calibration_method"] = pd.Series([None] * len(tmp), index=tmp.index, dtype="object")
+    tmp["is_quality_calibrated"] = tmp["calibration_method"].isin(["mbfc", "inferred"]) & tmp["is_calibrated"]
     g = tmp.groupby("author")
     link_shares = g.size().rename("link_shares")
     uniq = g["domain"].nunique().rename("unique_domains")
-    cal_rate = g["is_calibrated"].mean().rename("calibrated_share_rate")
+    cal_rate = g["is_quality_calibrated"].mean().rename("calibrated_share_rate")
 
     def mean_cal(x, col):
-        m = x.loc[x["is_calibrated"]==True, col]
+        m = x.loc[x["is_quality_calibrated"]==True, col]
         return float(m.mean()) if len(m) else np.nan
+
+    def rate_quality_label(x, label: str) -> float:
+        q = x.loc[x["is_quality_calibrated"]==True, "factual_label"].astype(str)
+        if len(q) == 0:
+            return np.nan
+        if label == "mixed":
+            return float(q.isin(["mixed", "medium"]).mean())
+        return float((q == label).mean())
 
     means = g.apply(lambda x: pd.Series({
         "mean_bias_score": mean_cal(x, "bias_score"),
         "mean_factual_score": mean_cal(x, "factual_score"),
-        "low_factual_rate": float((x["factual_label"]=="low").mean()) if len(x) else np.nan,
-        "mixed_factual_rate": float((x["factual_label"].isin(["mixed","medium"])).mean()) if len(x) else np.nan,
-        "high_factual_rate": float((x["factual_label"]=="high").mean()) if len(x) else np.nan,
+        "low_factual_rate": rate_quality_label(x, "low"),
+        "mixed_factual_rate": rate_quality_label(x, "mixed"),
+        "high_factual_rate": rate_quality_label(x, "high"),
         "domain_entropy": float(-(x["domain"].value_counts(normalize=True) * np.log2(x["domain"].value_counts(normalize=True)+1e-12)).sum()),
     }))
     out = pd.concat([link_shares, uniq, cal_rate, means], axis=1).reset_index().rename(columns={"index":"author"})
@@ -601,14 +683,21 @@ def compute_affective_polarization(messages: pd.DataFrame, author_align: pd.Data
 def weekly_news_trends(link_df: pd.DataFrame, dom_cal: pd.DataFrame) -> pd.DataFrame:
     if link_df.empty:
         return pd.DataFrame(columns=["week_start","mean_bias_score","mean_factual_score","low_factual_rate","shares"])
-    tmp = link_df.merge(dom_cal[["domain","bias_score","factual_score","factual_label","is_calibrated"]], on="domain", how="left")
+    use_cols = ["domain", "bias_score", "factual_score", "factual_label", "is_calibrated"]
+    if "calibration_method" in dom_cal.columns:
+        use_cols.append("calibration_method")
+    tmp = link_df.merge(dom_cal[use_cols], on="domain", how="left")
     tmp = tmp[~tmp["is_platform"]].copy()
+    tmp["is_calibrated"] = tmp.get("is_calibrated", False).fillna(False).astype(bool)
+    if "calibration_method" not in tmp.columns:
+        tmp["calibration_method"] = pd.Series([None] * len(tmp), index=tmp.index, dtype="object")
+    tmp["is_quality_calibrated"] = tmp["calibration_method"].isin(["mbfc", "inferred"]) & tmp["is_calibrated"]
     g = tmp.groupby("week_start")
     out = g.apply(lambda x: pd.Series({
         "shares": int(len(x)),
-        "mean_bias_score": float(x.loc[x["is_calibrated"]==True, "bias_score"].mean()) if x["is_calibrated"].any() else np.nan,
-        "mean_factual_score": float(x.loc[x["is_calibrated"]==True, "factual_score"].mean()) if x["is_calibrated"].any() else np.nan,
-        "low_factual_rate": float((x["factual_label"]=="low").mean()) if len(x) else np.nan,
+        "mean_bias_score": float(x.loc[x["is_quality_calibrated"]==True, "bias_score"].mean()) if x["is_quality_calibrated"].any() else np.nan,
+        "mean_factual_score": float(x.loc[x["is_quality_calibrated"]==True, "factual_score"].mean()) if x["is_quality_calibrated"].any() else np.nan,
+        "low_factual_rate": float((x.loc[x["is_quality_calibrated"]==True, "factual_label"]=="low").mean()) if x["is_quality_calibrated"].any() else np.nan,
     })).reset_index()
     out["week_start"] = pd.to_datetime(out["week_start"]).dt.strftime("%Y-%m-%d")
     return out.sort_values("week_start")
@@ -761,7 +850,7 @@ def build_dashboard(output_dir: Path, template_path: Path, out_html: Path, messa
         "date_start": date_start,
         "date_end": date_end,
         "unique_domains": int(domains["domain"].nunique()),
-        "calibrated_domains": int(domains["is_calibrated"].fillna(False).astype(bool).sum()),
+        "calibrated_domains": int(domains["calibration_method"].isin(["mbfc", "inferred"]).sum()) if "calibration_method" in domains.columns else int(domains["is_calibrated"].fillna(False).astype(bool).sum()),
     }
 
     domains_top = domains.sort_values("shares", ascending=False).head(400)

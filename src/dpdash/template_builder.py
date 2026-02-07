@@ -6,18 +6,12 @@ import re
 SECTION_ORDER = [
     "header.html",
     "summary_cards.html",
-    "tabs.html",
-    "authors.html",
-    "sources.html",
-    "trends.html",
-    "polarization.html",
+    "chart.html",
     "about.html",
 ]
 
 SCRIPT_ORDER = [
     "core.js",
-    "authors.js",
-    "domains.js",
     "charts.js",
 ]
 
